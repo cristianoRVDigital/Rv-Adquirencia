@@ -92,6 +92,13 @@
   let cloudClient = null;
   let cloudUser = null;
   let appProfile = null;
+  let cloudRealtimeChannel = null;
+  let cloudRealtimeConnected = false;
+  let cloudSyncError = false;
+  let cloudRefreshTimer = null;
+  let cloudPollingTimer = null;
+  let cloudRefreshInProgress = false;
+  let cloudRefreshQueued = false;
   let toastTimer;
   let customerPage = 1;
   const pageSize = 10;
@@ -134,16 +141,33 @@
 
   function updateAccessUi() {
     const indicator = $("#data-mode-indicator");
+    const footerNote = $("#storage-footer-note");
     const action = $("#auth-action");
     const currentProfile = $("#cloud-user");
     if (cloudUser && appProfile) {
-      indicator.innerHTML = "<i></i> Sincronizado com a equipe";
+      const syncLabel = cloudSyncError ? "Falha na sincronização" : cloudRealtimeConnected ? "Ao vivo · Supabase" : "Supabase · atualização automática";
+      indicator.innerHTML = `<i></i> ${syncLabel}`;
+      indicator.classList.toggle("sync-live", cloudRealtimeConnected && !cloudSyncError);
+      indicator.classList.toggle("sync-fallback", !cloudRealtimeConnected && !cloudSyncError);
+      indicator.classList.toggle("sync-offline", cloudSyncError);
+      footerNote.classList.toggle("sync-live", cloudRealtimeConnected && !cloudSyncError);
+      footerNote.classList.toggle("sync-fallback", !cloudRealtimeConnected && !cloudSyncError);
+      footerNote.classList.toggle("sync-offline", cloudSyncError);
+      indicator.title = cloudSyncError
+        ? "A atualização falhou. O sistema tentará novamente automaticamente."
+        : cloudRealtimeConnected
+          ? "Atualização em tempo real ativa."
+          : "Atualização automática periódica ativa enquanto o tempo real reconecta.";
       currentProfile.textContent = `${appProfile.full_name} · ${appProfile.role}`;
       $("#sidebar-profile-name").textContent = appProfile.full_name;
       $("#sidebar-profile-mode").textContent = `Acesso ${appProfile.role}`;
       $("#import-notice-title").textContent = "Importação compartilhada com a equipe";
       $("#import-notice-text").textContent = "A planilha será enviada ao Supabase e ficará disponível aos usuários autorizados. Os dados completos, incluindo CPF/CNPJ, são restritos ao suporte e à administração.";
-      $("#storage-footer-note").textContent = "Dados sincronizados com a equipe · Supabase";
+      $("#storage-footer-note").textContent = cloudSyncError
+        ? "Sincronização com falha · tentando novamente"
+        : cloudRealtimeConnected
+          ? "Atualização em tempo real · Supabase"
+          : "Supabase · atualização automática periódica";
       action.textContent = "Sair";
       action.hidden = false;
       currentProfile.hidden = false;
@@ -152,6 +176,9 @@
       $("#customer-import-mode").disabled = !["admin", "support"].includes(appProfile.role);
     } else {
       indicator.innerHTML = "<i></i> Dados salvos neste navegador";
+      indicator.classList.remove("sync-live", "sync-fallback", "sync-offline");
+      footerNote.classList.remove("sync-live", "sync-fallback", "sync-offline");
+      indicator.title = "Os dados deste modo ficam neste navegador.";
       currentProfile.textContent = "";
       $("#sidebar-profile-name").textContent = "Operação";
       $("#sidebar-profile-mode").textContent = "Painel local";
@@ -184,8 +211,11 @@
 
   async function loadCloudData() {
     if (!cloudClient || !cloudUser || !appProfile) return;
+    const activeUserId = cloudUser.id;
     const requestRows = await fetchAllRows(() => cloudClient.from("requests").select("*").order("requested_at", { ascending: true }).order("id", { ascending: true }));
+    if (cloudUser?.id !== activeUserId) return;
     const historyRows = await fetchAllRows(() => cloudClient.from("request_status_history").select("*").order("changed_at", { ascending: true }).order("id", { ascending: true }));
+    if (cloudUser?.id !== activeUserId) return;
     const historyByRequest = new Map();
     historyRows.forEach((row) => {
       const history = historyByRequest.get(row.request_id) || [];
@@ -216,6 +246,7 @@
     }));
     const source = ["admin", "support"].includes(appProfile.role) ? "customers" : "customer_directory";
     const customerRows = await fetchAllRows(() => cloudClient.from(source).select("*").order("name", { ascending: true }).order("code", { ascending: true }));
+    if (cloudUser?.id !== activeUserId) return;
     const importedDates = customerRows.map((row) => row.updated_at).filter(Boolean).sort();
     state.importedAt = importedDates[importedDates.length - 1] || null;
     state.customers = customerRows.map((row) => customerFromCloud(row, source === "customers"));
@@ -233,6 +264,100 @@
     }
   }
 
+  function scheduleCloudRefresh() {
+    if (!cloudUser || !appProfile) return;
+    clearTimeout(cloudRefreshTimer);
+    cloudRefreshTimer = setTimeout(() => {
+      cloudRefreshTimer = null;
+      void refreshCloudData();
+    }, 300);
+  }
+
+  async function refreshCloudData() {
+    if (!cloudUser || !appProfile) return;
+    if (cloudRefreshInProgress) {
+      cloudRefreshQueued = true;
+      return;
+    }
+    cloudRefreshInProgress = true;
+    const activeUserId = cloudUser.id;
+    try {
+      await loadCloudData();
+      if (cloudUser?.id !== activeUserId) return;
+      const recovered = cloudSyncError;
+      cloudSyncError = false;
+      updateAccessUi();
+      if (recovered) showToast("Sincronização restabelecida.");
+    } catch (error) {
+      if (cloudUser?.id !== activeUserId) return;
+      console.error("Falha ao atualizar dados compartilhados.", error);
+      const firstFailure = !cloudSyncError;
+      cloudSyncError = true;
+      updateAccessUi();
+      if (firstFailure) showToast("Falha na sincronização. O sistema tentará novamente automaticamente.", true);
+    } finally {
+      cloudRefreshInProgress = false;
+      if (cloudRefreshQueued) {
+        cloudRefreshQueued = false;
+        scheduleCloudRefresh();
+      }
+    }
+  }
+
+  function stopCloudSynchronization() {
+    clearTimeout(cloudRefreshTimer);
+    clearInterval(cloudPollingTimer);
+    cloudRefreshTimer = null;
+    cloudPollingTimer = null;
+    cloudRefreshQueued = false;
+    cloudRealtimeConnected = false;
+    cloudSyncError = false;
+    if (cloudRealtimeChannel && cloudClient) {
+      const channel = cloudRealtimeChannel;
+      cloudRealtimeChannel = null;
+      cloudClient.removeChannel(channel).catch((error) => console.error("Não foi possível encerrar o canal de sincronização.", error));
+    } else {
+      cloudRealtimeChannel = null;
+    }
+  }
+
+  function startCloudSynchronization() {
+    if (!cloudClient || !cloudUser || !appProfile || cloudRealtimeChannel) return;
+    const activeUserId = cloudUser.id;
+    const handleChange = () => scheduleCloudRefresh();
+    try {
+      cloudRealtimeChannel = cloudClient
+        .channel(`adquirencia-sync-${activeUserId}`)
+        .on("postgres_changes", { event: "*", schema: "public", table: "requests" }, handleChange)
+        .on("postgres_changes", { event: "*", schema: "public", table: "request_status_history" }, handleChange)
+        .on("postgres_changes", { event: "*", schema: "public", table: "customer_directory_sync" }, handleChange)
+        .subscribe((status, error) => {
+          if (cloudUser?.id !== activeUserId) return;
+          if (status === "SUBSCRIBED") {
+            cloudRealtimeConnected = true;
+            updateAccessUi();
+            scheduleCloudRefresh();
+          } else if (["CHANNEL_ERROR", "TIMED_OUT", "CLOSED"].includes(status)) {
+            cloudRealtimeConnected = false;
+            updateAccessUi();
+            if (error) console.error("Canal de atualização em tempo real indisponível; a sincronização periódica continuará.", error);
+          }
+        });
+    } catch (error) {
+      cloudRealtimeChannel = null;
+      cloudRealtimeConnected = false;
+      console.error("Não foi possível iniciar as atualizações em tempo real; a sincronização periódica continuará.", error);
+      updateAccessUi();
+    }
+    cloudPollingTimer = setInterval(() => {
+      if (document.visibilityState === "visible") void refreshCloudData();
+    }, 60_000);
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") void refreshCloudData();
+  });
+
   async function fetchProfile(user) {
     const result = await cloudClient.from("profiles").select("id, full_name, role, active").eq("id", user.id).single();
     if (result.error) throw result.error;
@@ -243,25 +368,43 @@
 
   async function connectCloudSession(session) {
     if (!session) {
+      stopCloudSynchronization();
       cloudUser = null;
       appProfile = null;
+      state = loadState();
+      refresh();
       updateAccessUi();
       return;
     }
+    if (cloudUser?.id === session.user.id && appProfile) {
+      startCloudSynchronization();
+      return;
+    }
+    stopCloudSynchronization();
     cloudUser = session.user;
+    appProfile = null;
+    state = loadState();
+    refresh();
     try {
       appProfile = await fetchProfile(session.user);
+      if (cloudUser?.id !== session.user.id) return;
       await loadCloudData();
+      if (cloudUser?.id !== session.user.id) return;
       updateAccessUi();
+      startCloudSynchronization();
       $("#auth-dialog").close();
       showToast(`Conectado como ${appProfile.full_name}.`);
     } catch (error) {
+      if (cloudUser?.id !== session.user.id) return;
       console.error("Falha ao carregar o perfil ou os dados compartilhados.", error);
       $("#auth-error").textContent = error.message || "Não foi possível carregar o perfil. Confira o cadastro e as permissões no banco.";
       if (!$("#auth-dialog").open) $("#auth-dialog").showModal();
       await cloudClient.auth.signOut();
+      stopCloudSynchronization();
       cloudUser = null;
       appProfile = null;
+      state = loadState();
+      refresh();
       updateAccessUi();
     }
   }
@@ -287,8 +430,11 @@
     }
     if (data?.session) await connectCloudSession(data.session);
     else $("#auth-dialog").showModal();
-    cloudClient.auth.onAuthStateChange((_event, session) => {
-      if (session) setTimeout(() => connectCloudSession(session), 0);
+    cloudClient.auth.onAuthStateChange((event, session) => {
+      setTimeout(() => {
+        if (session) void connectCloudSession(session);
+        else if (event === "SIGNED_OUT") void connectCloudSession(null);
+      }, 0);
     });
     updateAccessUi();
   }
@@ -1297,11 +1443,7 @@
         showToast("Não foi possível encerrar a sessão.", true);
         return;
       }
-      cloudUser = null;
-      appProfile = null;
-      state = loadState();
-      refresh();
-      updateAccessUi();
+      await connectCloudSession(null);
       return;
     }
     if (cloudClient) $("#auth-dialog").showModal();

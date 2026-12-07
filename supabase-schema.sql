@@ -87,6 +87,15 @@ create table if not exists public.request_status_history (
 create index if not exists request_status_history_order
   on public.request_status_history (request_id, changed_at, id);
 
+create table if not exists public.customer_directory_sync (
+  sync_key smallint primary key check (sync_key = 1),
+  revision bigint not null default 0,
+  updated_at timestamptz not null default now()
+);
+insert into public.customer_directory_sync (sync_key)
+values (1)
+on conflict (sync_key) do nothing;
+
 create or replace function public.current_app_role()
 returns text
 language sql
@@ -253,6 +262,22 @@ begin
 end
 $$;
 
+create or replace function public.bump_customer_directory_sync()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.customer_directory_sync (sync_key, revision, updated_at)
+  values (1, 1, now())
+  on conflict (sync_key) do update
+  set revision = customer_directory_sync.revision + 1,
+      updated_at = now();
+  return null;
+end
+$$;
+
 create or replace function public.replace_customer_base(customer_rows jsonb)
 returns integer
 language plpgsql
@@ -293,10 +318,20 @@ create trigger requests_status_history
 after insert or update of status on public.requests
 for each row execute function public.record_request_status_event();
 
+drop trigger if exists customers_directory_sync on public.customers;
+create trigger customers_directory_sync
+after insert or update or delete on public.customers
+for each statement execute function public.bump_customer_directory_sync();
+
 alter table public.profiles enable row level security;
 alter table public.customers enable row level security;
 alter table public.requests enable row level security;
 alter table public.request_status_history enable row level security;
+alter table public.customer_directory_sync enable row level security;
+
+drop policy if exists customer_directory_sync_read on public.customer_directory_sync;
+create policy customer_directory_sync_read on public.customer_directory_sync
+for select to authenticated using (true);
 
 drop policy if exists profiles_read_self_or_staff on public.profiles;
 create policy profiles_read_self_or_staff on public.profiles
@@ -376,8 +411,31 @@ grant select, insert, update, delete on public.profiles to authenticated;
 grant select, insert, update, delete on public.customers to authenticated;
 grant select, insert, update on public.requests to authenticated;
 grant select on public.request_status_history to authenticated;
+revoke all on public.customer_directory_sync from anon, public;
+grant select on public.customer_directory_sync to authenticated;
 revoke all on function public.replace_customer_base(jsonb) from public, anon;
 grant execute on function public.replace_customer_base(jsonb) to authenticated;
+
+do $$
+declare
+  realtime_table text;
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    foreach realtime_table in array array['requests', 'request_status_history', 'customer_directory_sync'] loop
+      if not exists (
+        select 1 from pg_publication_tables
+        where pubname = 'supabase_realtime'
+          and schemaname = 'public'
+          and tablename = realtime_table
+      ) then
+        execute format('alter publication supabase_realtime add table public.%I', realtime_table);
+      end if;
+    end loop;
+  else
+    raise notice 'supabase_realtime publication is unavailable; configure it before using live updates.';
+  end if;
+end
+$$;
 
 -- Provision each user after creating them under Authentication > Users:
 -- insert into public.profiles (id, full_name, role)

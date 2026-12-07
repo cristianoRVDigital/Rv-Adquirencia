@@ -59,3 +59,44 @@
   body.printing-report .panel-heading{padding:0 0 12px!important}
   body.printing-report .empty-state{min-height:0!important}
 }
+
+  /* Improve readability while keeping compact controls and tables. */
+  .brand-copy small,.workspace-label,.eyebrow,.nav-count,.avatar,.profile small,.local-indicator,
+  .month-picker,.welcome-kicker,.panel-badge,.chart-y-labels,.bar-item span,.text-button,
+  .queue-initial,.queue-copy small,.rank-number,.rank-medal,.rank-person,.growth-note,.growth-change,
+  .status-legend span,.client-avatar,.client-name small,.acquirer-tag,.status-label,.row-action,
+  .page-footer,.field small,.report-controls label,.import-mode-label,.pagination span,
+  .detail-field span,.request-owner-note,.history-entry small,.analytics-filters>strong,
+  .analytics-filters label,.opportunity-metric span{font-size:12px}
+
+  .sidebar-note p,.profile strong,.breadcrumb,.button-small,.page-subtitle,.welcome-strip p,
+  .metric-label,.metric-detail,.projection-tag,.panel-heading p,.table-toolbar p,.chart-legend,
+  .queue-copy strong,.queue-meta strong,.queue-meta small,.empty-state,.rank-total,.growth-name,
+  .search-wrap input,.table-toolbar select,.table-toolbar>select,.table-footer,.import-notice strong,
+  .import-notice p,.columns-details,.dialog-heading p:last-child,.field,.toast,.detail-field strong,
+  .cloud-user,.auth-error,.history-entry strong,.history-entry p,.alert-item,.table-note{font-size:13px}
+
+  .button,.page-heading-row>.button,.month-picker input,.field input,.field select,.field textarea,
+  .analytics-filters input,.analytics-filters select,.report-controls select,.import-mode-label select{font-size:14px}
+
+  th{font-size:12px}
+  td,td strong{font-size:13px}
+  .page-heading h1{font-size:27px}
+  .brand-copy strong{font-size:18px}
+  .welcome-strip h2{font-size:18px}
+  .metric-value{font-size:25px}
+  .import-date-value{font-size:18px!important}
+  .metric-time-value{font-size:16px!important}
+  .opportunity-metric strong{font-size:19px}
+
+  @media(max-width:360px){
+    .page-heading-row{align-items:flex-start;flex-wrap:wrap}
+    .page-heading-row>.button{align-self:flex-start}
+  }
+
+  .local-indicator.sync-live i{background:#20a77a}
+  .local-indicator.sync-fallback i{background:#e5a13c}
+  .local-indicator.sync-offline i{background:#c64f58}
+  .page-footer #storage-footer-note.sync-live{color:#328c69}
+  .page-footer #storage-footer-note.sync-fallback{color:#b87728}
+  .page-footer #storage-footer-note.sync-offline{color:#c64f58}

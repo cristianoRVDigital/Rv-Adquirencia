@@ -35,8 +35,11 @@ O painel inclui login, perfis, sincronização da base/solicitações e polític
 5. Copie a **Project URL** e a **publishable/anon key** para `url` e `anonKey` em [supabase-config.js](./supabase-config.js). São valores públicos do navegador; nunca use a `service_role` key nesse arquivo ou no site.
 6. Publique o site e configure o domínio como **Site URL** em **Authentication → URL Configuration**.
 7. Entre como `admin` ou `support` para importar a base. Supervisores veem apenas campos de diretório; CPF/CNPJ e as colunas completas ficam restritos ao suporte/admin. O suporte acompanha e atualiza os pedidos; supervisores criam e acompanham os próprios pedidos.
+8. Em projetos Supabase já existentes, execute novamente o schema atualizado para criar o sinal de mudanças do cadastro e habilitar as tabelas no canal Realtime.
 
 O banco aplica Row Level Security, incluindo validação da ordem de aceite. A chave anônima é segura para uso público somente com o schema e as políticas instaladas. Não compartilhe senhas ou service-role keys.
+
+Com o Supabase configurado, solicitações, histórico de status e alterações no cadastro atualizam os painéis conectados em tempo real. Se o canal Realtime ficar indisponível, o site continua tentando atualizar a cada 60 segundos e ao retornar para a aba. O indicador no topo e a nota no rodapé mostram o estado da sincronização.
 
 ## Fluxo de uso
 
@@ -76,7 +79,7 @@ Vendedor, Supervisor, Código, Nome Fantasia, Cidade, Bairro, Frequência, Dia V
 
 ## Dados e privacidade
 
-Sem credenciais em `supabase-config.js`, o modo local salva solicitações e cadastros no `localStorage` do navegador. Abas abertas no mesmo navegador são atualizadas, mas os dados não são compartilhados entre dispositivos ou pessoas e não há autenticação.
+Sem credenciais em `supabase-config.js`, o modo local salva solicitações e cadastros no `localStorage` do navegador. Abas abertas no mesmo navegador/origem são atualizadas, mas os dados não são compartilhados entre dispositivos ou pessoas e não há autenticação.
 
 Com Supabase configurado, solicitações e base são compartilhadas, permissões por perfil são aplicadas no banco e a fila é validada para aceitar somente o pedido pendente mais antigo. A criação e associação de contas é administrativa, pelo painel do Supabase; o site não oferece uma tela de administração de usuários. O histórico de importações e os dados em modo local não são compartilhados. Avalie backups, retenção e políticas de privacidade antes do uso operacional. Não use o modo local para dados pessoais ou financeiros sensíveis em dispositivos compartilhados.
 
@@ -84,7 +87,7 @@ O leitor/exportador de Excel e o cliente Supabase são carregados pelo CDN jsDel
 
 ## Limitações conhecidas
 
-- Não há sincronização entre dispositivos no modo local. Use Supabase para uma operação compartilhada.
+- No modo local, a sincronização fica restrita às abas da mesma origem no navegador; use Supabase para compartilhar dados entre pessoas ou dispositivos.
 - O suporte/admin pode recusar solicitações com justificativa. Uma exceção gerencial para furar a ordem da fila ou ignorar a prevenção de pedidos duplicados não está disponível.
 - Feriados nacionais são considerados no cálculo da projeção; não há tela para cadastrar feriados locais.
 - A publicação documentada é para hospedagem estática (GitHub Pages ou Netlify). A aplicação não inclui backend próprio nem configuração de deploy para Railway.

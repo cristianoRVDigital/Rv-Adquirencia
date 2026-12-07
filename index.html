@@ -39,7 +39,7 @@
         <header class="topbar">
           <button class="menu-button" id="menu-button" aria-label="Abrir menu">☰</button>
           <div class="breadcrumb">Operações <span>/</span> <strong id="breadcrumb-current">Visão geral</strong></div>
-          <div class="topbar-actions"><span class="local-indicator" id="data-mode-indicator"><i></i> Dados salvos neste navegador</span><span class="cloud-user" id="cloud-user"></span><button class="button button-quiet button-small auth-action" id="auth-action">Entrar</button><button class="button button-primary button-small" data-open-request>＋ Nova solicitação</button></div>
+          <div class="topbar-actions"><span class="local-indicator" id="data-mode-indicator" role="status" aria-live="polite"><i></i> Dados salvos neste navegador</span><span class="cloud-user" id="cloud-user"></span><button class="button button-quiet button-small auth-action" id="auth-action">Entrar</button><button class="button button-primary button-small" data-open-request>＋ Nova solicitação</button></div>
         </header>
 
         <div class="content">
@@ -107,7 +107,7 @@
             <div class="panel table-panel" id="customer-report-panel"><div class="table-toolbar"><div><h3>Clientes da base</h3><p id="customer-table-note">Aguardando importação de uma planilha.</p></div><div class="customer-tools"><label class="import-mode-label">IMPORTAR<select id="customer-import-mode" aria-label="Modo de importação"><option value="merge">Atualizar por código</option><option value="replace">Substituir base</option></select></label><div class="search-wrap"><span>⌕</span><input id="customer-search" type="search" placeholder="Buscar código, nome ou cidade..." aria-label="Buscar clientes" /></div></div></div><div class="table-scroll"><table><thead><tr><th>CÓDIGO</th><th>NOME FANTASIA</th><th>VENDEDOR</th><th>SUPERVISOR</th><th>CIDADE / BAIRRO</th><th>ADQUIRENTE</th><th>PRÓX. VISITA</th><th></th></tr></thead><tbody id="customers-table"></tbody></table></div><div class="table-footer" id="customer-table-footer"></div><div class="pagination" id="customer-pagination"></div></div>
             <details class="columns-details"><summary>Colunas priorizadas para importação</summary><p>Vendedor, Supervisor, Código, Nome Fantasia, Cidade, Bairro, Frequência, Dia Visita, Visita Mês?, Últ. Visita, Próx. Visita, Últ. Venda, Dias, Churn?, Inad ADQ, CPF/CNPJ, Tem POS, Mês Entrada, Adquirente, meses de nov/25 a nov/26, out-26_MP, Débito, Crédito e PIX.</p><p>O sistema aceita variações de acentuação e espaços nos cabeçalhos. Colunas extras também são preservadas na base importada.</p></details>
           </section>
-          <footer class="page-footer"><span>Adquirência <b>·</b> Gestão de operações</span><span id="storage-footer-note">Modo local · Dados neste navegador</span></footer>
+          <footer class="page-footer"><span>Adquirência <b>·</b> Gestão de operações</span><span id="storage-footer-note" role="status" aria-live="polite">Modo local · Dados neste navegador</span></footer>
         </div>
       </main>
       <div class="mobile-scrim" id="mobile-scrim"></div>
