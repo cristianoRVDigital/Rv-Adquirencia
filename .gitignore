@@ -1,0 +1,12 @@
+# Operational spreadsheets and local credentials
+*.csv
+*.xls
+*.xlsx
+.env
+.env.*
+!.env.example
+
+# Local tooling
+node_modules/
+.netlify/
+.DS_Store

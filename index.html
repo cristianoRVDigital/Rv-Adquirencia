@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#101b32">
+    <meta name="description" content="Painel de acompanhamento de solicitações, vendas e crescimento por rota.">
+    <title>Adquirência | Painel de acompanhamento</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+    <script defer src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <script defer src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+    <script defer src="supabase-config.js"></script>
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar" id="sidebar">
+        <a class="brand" href="#inicio" aria-label="Adquirência, início">
+          <span class="brand-mark">A</span>
+          <span class="brand-copy"><strong>adquirência</strong><small>PAINEL DE OPERAÇÕES</small></span>
+        </a>
+        <div class="workspace-label">ESPAÇO DE TRABALHO</div>
+        <nav class="main-nav" aria-label="Navegação principal">
+          <button class="nav-link active" data-view="inicio"><span class="nav-icon">◫</span>Visão geral</button>
+          <button class="nav-link" data-view="solicitacoes"><span class="nav-icon">▤</span>Solicitações<span class="nav-count" id="pending-count">0</span></button>
+          <button class="nav-link" data-view="ranking"><span class="nav-icon">↗</span>Ranking &amp; rotas</button>
+          <button class="nav-link" data-view="cadastros"><span class="nav-icon">▦</span>Base de cadastro</button>
+        </nav>
+        <div class="sidebar-bottom">
+          <div class="sidebar-note"><span class="note-icon">✳</span><strong>Um time, uma rota.</strong><p>Acompanhe cada solicitação do primeiro contato à ativação.</p></div>
+          <div class="profile"><span class="avatar">RV</span><span><strong id="sidebar-profile-name">Operação</strong><small id="sidebar-profile-mode">Painel local</small></span><span class="profile-dots">•••</span></div>
+        </div>
+      </aside>
+
+      <main class="main-area">
+        <header class="topbar">
+          <button class="menu-button" id="menu-button" aria-label="Abrir menu">☰</button>
+          <div class="breadcrumb">Operações <span>/</span> <strong id="breadcrumb-current">Visão geral</strong></div>
+          <div class="topbar-actions"><span class="local-indicator" id="data-mode-indicator"><i></i> Dados salvos neste navegador</span><span class="cloud-user" id="cloud-user"></span><button class="button button-quiet button-small auth-action" id="auth-action">Entrar</button><button class="button button-primary button-small" data-open-request>＋ Nova solicitação</button></div>
+        </header>
+
+        <div class="content">
+          <div class="analytics-filters" aria-label="Filtros globais dos indicadores">
+            <strong>FILTRAR INDICADORES</strong>
+            <label>DE <input id="filter-start-date" type="date" aria-label="Data inicial"></label>
+            <label>ATÉ <input id="filter-end-date" type="date" aria-label="Data final"></label>
+            <label>SUPERVISOR <select id="filter-supervisor"><option value="">Todos</option></select></label>
+            <label>VENDEDOR / ROTA <select id="filter-seller"><option value="">Todos</option></select></label>
+            <label>CIDADE <select id="filter-city"><option value="">Todas</option></select></label>
+            <label>BAIRRO <select id="filter-district"><option value="">Todos</option></select></label>
+            <label>ADQUIRENTE <select id="filter-acquirer"><option value="">Todas</option><option>Stone</option><option>RV Pay</option><option>Equis</option><option>Pague Banck</option></select></label>
+            <label>STATUS <select id="filter-status"><option value="">Todos</option><option value="pendente">Aguardando aceite</option><option value="aceita">Aceita</option><option value="processo">Em processo</option><option value="pronta">Pronta</option><option value="recusada">Recusada</option><option value="cancelada">Cancelada</option></select></label>
+            <button class="button button-quiet button-small" id="clear-analytics-filters">Limpar</button>
+          </div>
+          <section class="view active" id="view-inicio">
+            <div class="page-heading">
+              <div><p class="eyebrow">ACOMPANHAMENTO DE ADQUIRÊNCIA</p><h1>Visão geral<span class="heading-dot">.</span></h1><p class="page-subtitle">Acompanhe solicitações, produtividade e evolução das rotas.</p></div>
+              <label class="month-picker">PERÍODO <input id="dashboard-month" type="month"></label>
+            </div>
+            <div class="welcome-strip"><div><span class="welcome-kicker">OPERAÇÃO EM FOCO</span><h2>Ritmo constante. Resultado crescente.</h2><p>Veja o que já avançou e onde sua equipe pode chegar neste mês.</p></div><div class="welcome-art" aria-hidden="true"><span class="orbit orbit-one"></span><span class="orbit orbit-two"></span><span class="orbit orbit-three"></span><span class="art-center">↗</span></div></div>
+            <div class="metric-grid">
+              <article class="metric-card"><div class="metric-label">Máquinas solicitadas <span class="metric-symbol symbol-blue">▤</span></div><strong class="metric-value" id="metric-machines">0</strong><div class="metric-foot"><span class="metric-detail" id="metric-machines-note">no período selecionado</span></div></article>
+              <article class="metric-card"><div class="metric-label">Projeção do mês <span class="metric-symbol symbol-purple">↗</span></div><strong class="metric-value" id="metric-projection">0</strong><div class="metric-foot"><span class="metric-detail">no ritmo atual</span><span class="projection-tag" id="projection-rate">0% do mês</span></div></article>
+              <article class="metric-card"><div class="metric-label">Em acompanhamento <span class="metric-symbol symbol-orange">◷</span></div><strong class="metric-value" id="metric-progress">0</strong><div class="metric-foot"><span class="status-dot dot-orange"></span><span class="metric-detail">em processo</span></div></article>
+              <article class="metric-card"><div class="metric-label">Prontas <span class="metric-symbol symbol-green">✓</span></div><strong class="metric-value" id="metric-ready">0</strong><div class="metric-foot"><span class="status-dot dot-green"></span><span class="metric-detail">concluídas neste mês</span></div></article>
+              <article class="metric-card"><div class="metric-label">Aguardando aceite <span class="metric-symbol symbol-orange">◷</span></div><strong class="metric-value" id="metric-pending">0</strong><div class="metric-foot"><span class="metric-detail">na fila do suporte</span></div></article>
+              <article class="metric-card"><div class="metric-label">Aceitas pelo suporte <span class="metric-symbol symbol-blue">✓</span></div><strong class="metric-value" id="metric-accepted">0</strong><div class="metric-foot"><span class="metric-detail">aguardando processamento</span></div></article>
+              <article class="metric-card"><div class="metric-label">Recusadas <span class="metric-symbol symbol-orange">!</span></div><strong class="metric-value" id="metric-rejected">0</strong><div class="metric-foot"><span class="metric-detail">com motivo registrado</span></div></article>
+              <article class="metric-card"><div class="metric-label">Tempo médio <span class="metric-symbol symbol-purple">◷</span></div><strong class="metric-value" id="metric-average-time">—</strong><div class="metric-foot"><span class="metric-detail" id="metric-average-time-note">aceite / conclusão</span></div></article>
+            </div>
+            <div class="dashboard-grid">
+              <article class="panel chart-panel"><div class="panel-heading"><div><h3>Solicitações ao longo do mês</h3><p>Máquinas solicitadas por dia · escala relativa</p></div><span class="panel-badge" id="chart-month-label">MÊS</span></div><div class="chart-wrap"><div class="chart-y-labels"><span>100%</span><span>75%</span><span>50%</span><span>25%</span><span>0%</span></div><div class="chart-area"><div class="chart-gridlines"><i></i><i></i><i></i><i></i><i></i></div><div id="monthly-chart" class="bar-chart" aria-label="Gráfico de solicitações por dia"></div></div></div><div class="chart-legend"><span><i class="legend-blue"></i>Solicitações</span><span id="chart-total">0 máquinas no período</span></div></article>
+              <article class="panel status-panel"><div class="panel-heading"><div><h3>Fila de acompanhamento</h3><p>Prioridade por data e hora do pedido</p></div><button class="text-button" data-navigate="solicitacoes">Ver todas <span>→</span></button></div><div id="queue-preview" class="queue-list"></div></article>
+            </div>
+            <div class="dashboard-grid lower-grid">
+              <article class="panel ranking-panel"><div class="panel-heading"><div><h3>Ranking por supervisor</h3><p>Volume de máquinas solicitadas</p></div><button class="text-button" data-navigate="ranking">Ranking completo <span>→</span></button></div><div id="supervisor-preview" class="mini-ranking"></div></article>
+              <article class="panel insight-panel"><div class="panel-heading"><div><h3>Crescimento das rotas</h3><p id="route-growth-caption">Variação em relação ao mês anterior</p></div><span class="insight-icon">⌁</span></div><div id="route-growth-preview" class="growth-list"></div></article>
+            </div>
+            <div class="dashboard-grid lower-grid">
+              <article class="panel alert-panel"><div class="panel-heading"><div><h3>Alertas da operação</h3><p>Acompanhamento de atrasos e quedas de produção</p></div><span class="panel-badge" id="alert-count">0</span></div><div id="operation-alerts" class="alert-list"></div></article>
+              <article class="panel opportunity-panel"><div class="panel-heading"><div><h3>Oportunidades na base</h3><p>Clientes com potencial de ativação ou atenção</p></div><button class="text-button" data-navigate="cadastros">Ver cadastro <span>→</span></button></div><div id="opportunity-metrics" class="opportunity-metrics"></div></article>
+            </div>
+          </section>
+
+          <section class="view" id="view-solicitacoes">
+            <div class="page-heading page-heading-row"><div><p class="eyebrow">FLUXO DE TRABALHO</p><h1>Solicitações<span class="heading-dot">.</span></h1><p class="page-subtitle">A fila respeita a ordem em que cada pedido foi criado.</p></div><button class="button button-primary" data-open-request>＋ Nova solicitação</button></div>
+            <div class="status-legend"><span><i class="status-pill pill-red"></i> Aguardando suporte</span><span><i class="status-pill pill-orange"></i> Em processo</span><span><i class="status-pill pill-green"></i> Pronta</span></div>
+            <div class="panel table-panel" id="request-report-panel"><div class="table-toolbar"><div class="search-wrap"><span>⌕</span><input id="request-search" type="search" placeholder="Buscar protocolo, código, cliente ou vendedor..." aria-label="Buscar solicitações"></div><select id="request-status-filter" aria-label="Filtrar por status"><option value="">Todos os status</option><option value="pendente">Aguardando suporte</option><option value="aceita">Aceita pelo suporte</option><option value="processo">Em processo</option><option value="pronta">Pronta</option><option value="recusada">Recusada</option><option value="cancelada">Cancelada</option></select><select id="request-acquirer-filter" aria-label="Filtrar por adquirente"><option value="">Todas as adquirentes</option><option>Stone</option><option>RV Pay</option><option>Equis</option><option>Pague Banck</option></select><button class="button button-quiet button-small" id="export-requests">↓ Exportar CSV</button><button class="button button-quiet button-small" id="export-requests-xlsx">↓ Excel</button><button class="button button-quiet button-small" id="print-requests">Imprimir / PDF</button></div><div class="table-scroll"><table><thead><tr><th>PROTOCOLO</th><th>CLIENTE</th><th>ADQUIRENTE</th><th>VENDEDOR / SUPERVISOR</th><th>CIDADE / BAIRRO</th><th>MÁQUINAS</th><th>SOLICITADA EM</th><th>ESPERA</th><th>STATUS</th><th>AÇÃO</th></tr></thead><tbody id="requests-table"></tbody></table></div><div class="table-footer" id="request-table-footer"></div></div>
+          </section>
+
+          <section class="view" id="view-ranking">
+            <div class="page-heading page-heading-row"><div><p class="eyebrow">RESULTADOS &amp; EVOLUÇÃO</p><h1>Ranking &amp; rotas<span class="heading-dot">.</span></h1><p class="page-subtitle">Compare produtividade mensal e acompanhe o crescimento de cada rota.</p></div><div class="report-actions"><label class="month-picker">PERÍODO <input id="ranking-month" type="month"></label><button class="button button-quiet button-small" id="export-management-report">↓ Relatório Excel</button><button class="button button-quiet button-small" id="print-management-report">Imprimir / PDF</button></div></div>
+            <div class="metric-grid ranking-metrics"><article class="metric-card"><div class="metric-label">Máquinas no mês <span class="metric-symbol symbol-blue">▤</span></div><strong class="metric-value" id="ranking-total">0</strong><div class="metric-foot"><span class="metric-detail">somatório das solicitações</span></div></article><article class="metric-card"><div class="metric-label">Supervisores ativos <span class="metric-symbol symbol-purple">◎</span></div><strong class="metric-value" id="ranking-supervisors">0</strong><div class="metric-foot"><span class="metric-detail">com solicitações no mês</span></div></article><article class="metric-card"><div class="metric-label">Vendedores ativos <span class="metric-symbol symbol-orange">♙</span></div><strong class="metric-value" id="ranking-sellers">0</strong><div class="metric-foot"><span class="metric-detail">com solicitações no mês</span></div></article><article class="metric-card"><div class="metric-label">Crescimento das rotas <span class="metric-symbol symbol-green">↗</span></div><strong class="metric-value" id="ranking-growth">—</strong><div class="metric-foot"><span class="metric-detail" id="ranking-growth-note">média vs. período equivalente</span></div></article></div>
+            <div class="dashboard-grid ranking-grid"><article class="panel ranking-panel"><div class="panel-heading"><div><h3>Ranking por supervisor</h3><p>Classificação decrescente por máquinas</p></div></div><div class="table-scroll"><table class="ranking-table"><thead><tr><th>#</th><th>SUPERVISOR</th><th>VENDEDORES</th><th>SOLICITADAS</th><th>ACEITAS</th><th>EM PROCESSO</th><th>PRONTAS</th><th>PROJEÇÃO</th></tr></thead><tbody id="supervisor-ranking-table"></tbody></table></div></article><article class="panel ranking-panel"><div class="panel-heading"><div><h3>Ranking por vendedor</h3><p>Solicitadas, concluídas, pendentes e projeção</p></div></div><div class="table-scroll"><table class="ranking-table"><thead><tr><th>#</th><th>VENDEDOR</th><th>SUPERVISOR</th><th>SOLICITADAS</th><th>PRONTAS</th><th>EM PROCESSO</th><th>AGUARDANDO</th><th>CONCLUSÃO</th><th>PROJEÇÃO</th></tr></thead><tbody id="seller-ranking-table"></tbody></table></div></article></div>
+            <article class="panel monthly-report-panel" id="monthly-report-panel"><div class="panel-heading monthly-report-heading"><div><h3>Solicitações mês a mês</h3><p>Máquinas registradas por vendedor ou supervisor no ano selecionado</p></div><div class="report-controls"><label>ANO <select id="monthly-report-year" aria-label="Ano do relatório"></select></label><label>AGRUPAR POR <select id="monthly-report-group" aria-label="Agrupar relatório por"><option value="supervisor">Supervisor</option><option value="seller">Vendedor</option></select></label><button class="button button-quiet button-small" id="export-monthly-report">↓ Exportar CSV</button><button class="button button-quiet button-small" id="export-monthly-xlsx">↓ Excel</button><button class="button button-quiet button-small" id="print-monthly-report">Imprimir / PDF</button></div></div><div class="table-scroll"><table class="ranking-table monthly-table"><thead id="monthly-report-head"></thead><tbody id="monthly-report-body"></tbody></table></div><div class="table-footer" id="monthly-report-footer"></div></article>
+            <article class="panel route-panel" id="route-report-panel"><div class="panel-heading"><div><h3>Evolução e oportunidades por rota</h3><p id="ranking-route-caption">Comparativo mensal e indicadores da base de clientes</p></div><span class="panel-badge">POR VENDEDOR</span><button class="button button-quiet button-small" id="print-route-report">Imprimir / PDF</button></div><div class="table-scroll"><table class="ranking-table"><thead><tr><th>ROTA / VENDEDOR</th><th>SUPERVISOR</th><th>CLIENTES</th><th>COM POS</th><th>SOLICITADAS</th><th>CONCLUÍDAS</th><th>PROJEÇÃO</th><th>CRESCIMENTO</th><th>CHURN</th><th>INAD. ADQ.</th><th>SEM MOV.¹</th></tr></thead><tbody id="route-growth-table"></tbody></table></div><small class="table-note">¹ Sem movimentação: sem data de última venda ou sem venda há 30 dias ou mais.</small></article>
+            <article class="panel support-performance-panel"><div class="panel-heading"><div><h3>Desempenho do suporte</h3><p>Aceites, conclusões e tempo médio por atendente no período filtrado</p></div></div><div class="table-scroll"><table class="ranking-table"><thead><tr><th>ATENDENTE</th><th>ACEITES</th><th>CONCLUSÕES</th><th>TEMPO ATÉ ACEITE</th><th>TEMPO ATÉ CONCLUSÃO</th></tr></thead><tbody id="support-performance-table"></tbody></table></div></article>
+          </section>
+
+          <section class="view" id="view-cadastros">
+            <div class="page-heading page-heading-row"><div><p class="eyebrow">DADOS DA OPERAÇÃO</p><h1>Base de cadastro<span class="heading-dot">.</span></h1><p class="page-subtitle">Importe a planilha para consultar clientes e preencher solicitações com mais rapidez.</p></div><div class="import-actions"><label class="button button-primary import-button">↑ Importar planilha<input id="import-file" type="file" accept=".xlsx,.xls,.csv"></label><button class="button button-quiet button-small" id="export-customers">↓ Exportar CSV</button><button class="button button-quiet button-small" id="export-customers-xlsx">↓ Excel</button><button class="button button-quiet button-small" id="print-customers">Imprimir / PDF</button></div></div>
+            <div class="import-notice"><span>ⓘ</span><div><strong id="import-notice-title">Importação local</strong><p id="import-notice-text">Neste modo, a planilha é lida e salva somente neste navegador. Para compartilhar os dados com a equipe, entre no painel conectado ao Supabase.</p></div><button class="text-button" id="open-import-history">Histórico <span>→</span></button></div>
+            <div class="metric-grid"><article class="metric-card"><div class="metric-label">Clientes cadastrados <span class="metric-symbol symbol-blue">▦</span></div><strong class="metric-value" id="customer-count">0</strong><div class="metric-foot"><span class="metric-detail">na base importada</span></div></article><article class="metric-card"><div class="metric-label">Vendedores na base <span class="metric-symbol symbol-purple">♙</span></div><strong class="metric-value" id="customer-seller-count">0</strong><div class="metric-foot"><span class="metric-detail">identificados na planilha</span></div></article><article class="metric-card"><div class="metric-label">Última importação <span class="metric-symbol symbol-orange">◷</span></div><strong class="metric-value import-date-value" id="last-import-date">—</strong><div class="metric-foot"><span class="metric-detail">data local da importação</span></div></article></div>
+            <div class="panel table-panel" id="customer-report-panel"><div class="table-toolbar"><div><h3>Clientes da base</h3><p id="customer-table-note">Aguardando importação de uma planilha.</p></div><div class="customer-tools"><label class="import-mode-label">IMPORTAR<select id="customer-import-mode" aria-label="Modo de importação"><option value="merge">Atualizar por código</option><option value="replace">Substituir base</option></select></label><div class="search-wrap"><span>⌕</span><input id="customer-search" type="search" placeholder="Buscar código, nome ou cidade..." aria-label="Buscar clientes" /></div></div></div><div class="table-scroll"><table><thead><tr><th>CÓDIGO</th><th>NOME FANTASIA</th><th>VENDEDOR</th><th>SUPERVISOR</th><th>CIDADE / BAIRRO</th><th>ADQUIRENTE</th><th>PRÓX. VISITA</th><th></th></tr></thead><tbody id="customers-table"></tbody></table></div><div class="table-footer" id="customer-table-footer"></div><div class="pagination" id="customer-pagination"></div></div>
+            <details class="columns-details"><summary>Colunas priorizadas para importação</summary><p>Vendedor, Supervisor, Código, Nome Fantasia, Cidade, Bairro, Frequência, Dia Visita, Visita Mês?, Últ. Visita, Próx. Visita, Últ. Venda, Dias, Churn?, Inad ADQ, CPF/CNPJ, Tem POS, Mês Entrada, Adquirente, meses de nov/25 a nov/26, out-26_MP, Débito, Crédito e PIX.</p><p>O sistema aceita variações de acentuação e espaços nos cabeçalhos. Colunas extras também são preservadas na base importada.</p></details>
+          </section>
+          <footer class="page-footer"><span>Adquirência <b>·</b> Gestão de operações</span><span id="storage-footer-note">Modo local · Dados neste navegador</span></footer>
+        </div>
+      </main>
+      <div class="mobile-scrim" id="mobile-scrim"></div>
+    </div>
+
+    <dialog class="request-dialog" id="request-dialog">
+      <form id="request-form">
+        <div class="dialog-heading"><div><p class="eyebrow">NOVO PEDIDO</p><h2>Registrar solicitação</h2><p>O suporte receberá o pedido na ordem em que ele for criado.</p></div><button class="dialog-close" type="button" id="close-dialog" aria-label="Fechar">×</button></div>
+        <div class="form-grid">
+          <label class="field field-wide">Código do cliente<input id="form-code" name="code" list="customer-codes" placeholder="Digite o código" required><datalist id="customer-codes"></datalist><small id="customer-hint">Digite um código para localizar o cadastro.</small></label>
+          <label class="field field-wide">Nome fantasia<input id="form-customer" name="customer" placeholder="Preenchido pelo cadastro ou digite o nome"></label>
+          <label class="field">Adquirente<select id="form-acquirer" name="acquirer" required><option value="">Selecione</option><option>Stone</option><option>RV Pay</option><option>Equis</option><option>Pague Banck</option></select></label>
+          <label class="field">Quantidade de máquinas<input id="form-quantity" name="quantity" type="number" min="1" step="1" value="1" required></label>
+          <label class="field">Vendedor<input id="form-seller" name="seller" list="seller-options" placeholder="Nome do vendedor" required><datalist id="seller-options"></datalist></label>
+          <label class="field">Supervisor<input id="form-supervisor" name="supervisor" list="supervisor-options" placeholder="Nome do supervisor" required><datalist id="supervisor-options"></datalist></label>
+          <label class="field field-wide">Observação <span class="optional">(opcional)</span><textarea name="note" rows="3" placeholder="Informações úteis para o suporte"></textarea></label>
+        </div>
+        <div class="dialog-actions"><button class="button button-quiet" type="button" id="cancel-dialog">Cancelar</button><button class="button button-primary" type="submit">Enviar solicitação <span>→</span></button></div>
+      </form>
+    </dialog>
+    <dialog class="request-dialog details-dialog" id="customer-details-dialog"><div class="dialog-heading"><div><p class="eyebrow">BASE DE CADASTRO</p><h2 id="customer-details-title">Dados do cliente</h2><p>Informações importadas da planilha.</p></div><button class="dialog-close" type="button" id="close-customer-details" aria-label="Fechar">×</button></div><div class="customer-details-grid" id="customer-details-grid"></div><div class="dialog-actions"><button class="button button-quiet" type="button" id="close-customer-details-footer">Fechar</button></div></dialog>
+    <dialog class="request-dialog details-dialog" id="request-history-dialog"><div class="dialog-heading"><div><p class="eyebrow">AUDITORIA</p><h2 id="request-history-title">Histórico da solicitação</h2><p id="request-history-protocol"></p></div><button class="dialog-close" type="button" id="close-request-history" aria-label="Fechar">×</button></div><div id="request-history-list" class="history-list"></div><div class="dialog-actions"><button class="button button-quiet" type="button" id="close-request-history-footer">Fechar</button></div></dialog>
+    <dialog class="request-dialog details-dialog" id="import-history-dialog"><div class="dialog-heading"><div><p class="eyebrow">AUDITORIA</p><h2>Histórico de importações</h2><p>Últimas atualizações e falhas de validação.</p></div><button class="dialog-close" type="button" id="close-import-history" aria-label="Fechar">×</button></div><div id="import-history-list" class="history-list"></div><div class="dialog-actions"><button class="button button-quiet" type="button" id="close-import-history-footer">Fechar</button></div></dialog>
+    <dialog class="request-dialog auth-dialog" id="auth-dialog"><form id="auth-form"><div class="dialog-heading"><div><p class="eyebrow">ACESSO À OPERAÇÃO</p><h2>Entre no painel</h2><p id="auth-description">Use seu acesso para sincronizar a operação com sua equipe.</p></div></div><div class="auth-error" id="auth-error" role="alert"></div><label class="field">E-mail<input id="auth-email" name="email" type="email" autocomplete="username" required placeholder="voce@empresa.com"></label><label class="field">Senha<input id="auth-password" name="password" type="password" autocomplete="current-password" required placeholder="Sua senha"></label><div class="dialog-actions"><button class="button button-quiet" type="button" id="use-local-mode">Usar modo local</button><button class="button button-primary" type="submit">Entrar com segurança <span>→</span></button></div></form></dialog>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>
