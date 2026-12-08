@@ -1,9 +1,10 @@
 (() => {
   const STORAGE_KEY = "adquirencia-dashboard-v1";
-  const viewNames = { inicio: "Visão geral", solicitacoes: "Solicitações", ranking: "Ranking & rotas", cadastros: "Base de cadastro" };
+  const viewNames = { inicio: "Visão geral", solicitacoes: "Solicitações", ranking: "Ranking & rotas", cadastros: "Base de cadastro", usuarios: "Usuários" };
+  const roleNames = { supervisor: "Supervisor", support: "Suporte", manager: "Gerente", admin: "Administrador" };
   const statusNames = { pendente: "Aguardando suporte", aceita: "Aceita pelo suporte", processo: "Em processo", pronta: "Pronta", recusada: "Recusada", cancelada: "Cancelada" };
   const priorityHeaders = ["Vendedor", "Supervisor", "Código", "Nome Fantasia", "Cidade", "Bairro", "Frequência", "Dia Visita", "Visita Mês?", "Últ. Visita", "Próx. Visita", "Últ. Venda", "Dias", "Churn?", "Inad ADQ", "CPF/CNPJ", "Tem POS", "Mês Entrada", "Adquirente", "nov-25", "dez-25", "jan-26", "fev-26", "mar-26", "abr-26", "mai-26", "jun-26", "jul-26", "ago-26", "set-26", "out-26", "nov-26", "out-26_MP", "Débito", "Crédito", "PIX"];
-  const cloudConfig = window.ADQUIRENCIA_SUPABASE || {};
+  const cloudConfig = window.ADQUIRENCIA_CONFIG || {};
   const requiredHeaders = ["Vendedor", "Supervisor", "Código", "Nome Fantasia", "Adquirente"];
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -26,6 +27,25 @@
     const number = String(item.protocol || item.id || "000000").replace(/[^a-z0-9]/gi, "").slice(-8).toUpperCase();
     return `ADQ-${year}-${number.padStart(6, "0")}`;
   };
+
+  async function apiRequest(action, payload = {}) {
+    const response = await fetch("/.netlify/functions/api", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, ...payload })
+    });
+    let data;
+    try {
+      data = await response.json();
+    } catch (error) {
+      console.error("A API retornou uma resposta que não pôde ser interpretada.", error);
+      throw new Error("O servidor retornou uma resposta inválida. Tente novamente.");
+    }
+    if (!response.ok) throw new Error(typeof data?.error === "string" ? data.error : "Não foi possível concluir a operação.");
+    if (!data || typeof data !== "object") throw new Error("O servidor retornou uma resposta inválida.");
+    return data;
+  }
 
   function holidayDates(year) {
     const easter = (() => {
@@ -92,13 +112,17 @@
   let cloudClient = null;
   let cloudUser = null;
   let appProfile = null;
-  let cloudRealtimeChannel = null;
-  let cloudRealtimeConnected = false;
+  let cloudSyncStarted = false;
   let cloudSyncError = false;
   let cloudRefreshTimer = null;
   let cloudPollingTimer = null;
+  let userRefreshTimer = null;
   let cloudRefreshInProgress = false;
   let cloudRefreshQueued = false;
+  let cloudProfileCheckInProgress = false;
+  let adminUsersLoading = false;
+  let adminUsersReloadQueued = false;
+  let adminUsers = [];
   let toastTimer;
   let customerPage = 1;
   const pageSize = 10;
@@ -135,8 +159,8 @@
     $("#import-history-dialog").showModal();
   }
 
-  function isCloudConfigured() {
-    return Boolean(cloudConfig.url && cloudConfig.anonKey);
+  function canManageUsers() {
+    return Boolean(cloudUser && appProfile?.role === "admin");
   }
 
   function updateAccessUi() {
@@ -145,32 +169,29 @@
     const action = $("#auth-action");
     const currentProfile = $("#cloud-user");
     if (cloudUser && appProfile) {
-      const syncLabel = cloudSyncError ? "Falha na sincronização" : cloudRealtimeConnected ? "Ao vivo · Supabase" : "Supabase · atualização automática";
+      const syncLabel = cloudSyncError ? "Falha na sincronização" : "Neon · atualização automática";
       indicator.innerHTML = `<i></i> ${syncLabel}`;
-      indicator.classList.toggle("sync-live", cloudRealtimeConnected && !cloudSyncError);
-      indicator.classList.toggle("sync-fallback", !cloudRealtimeConnected && !cloudSyncError);
+      indicator.classList.remove("sync-live");
+      indicator.classList.toggle("sync-fallback", !cloudSyncError);
       indicator.classList.toggle("sync-offline", cloudSyncError);
-      footerNote.classList.toggle("sync-live", cloudRealtimeConnected && !cloudSyncError);
-      footerNote.classList.toggle("sync-fallback", !cloudRealtimeConnected && !cloudSyncError);
+      footerNote.classList.remove("sync-live");
+      footerNote.classList.toggle("sync-fallback", !cloudSyncError);
       footerNote.classList.toggle("sync-offline", cloudSyncError);
       indicator.title = cloudSyncError
         ? "A atualização falhou. O sistema tentará novamente automaticamente."
-        : cloudRealtimeConnected
-          ? "Atualização em tempo real ativa."
-          : "Atualização automática periódica ativa enquanto o tempo real reconecta.";
+        : "Atualização automática periódica ativa.";
       currentProfile.textContent = `${appProfile.full_name} · ${appProfile.role}`;
       $("#sidebar-profile-name").textContent = appProfile.full_name;
       $("#sidebar-profile-mode").textContent = `Acesso ${appProfile.role}`;
       $("#import-notice-title").textContent = "Importação compartilhada com a equipe";
-      $("#import-notice-text").textContent = "A planilha será enviada ao Supabase e ficará disponível aos usuários autorizados. Os dados completos, incluindo CPF/CNPJ, são restritos ao suporte e à administração.";
+      $("#import-notice-text").textContent = "A planilha será enviada ao banco compartilhado e ficará disponível aos usuários autorizados. Os dados completos, incluindo CPF/CNPJ, são restritos ao suporte e à administração.";
       $("#storage-footer-note").textContent = cloudSyncError
         ? "Sincronização com falha · tentando novamente"
-        : cloudRealtimeConnected
-          ? "Atualização em tempo real · Supabase"
-          : "Supabase · atualização automática periódica";
+        : "Neon · atualização automática periódica";
       action.textContent = "Sair";
       action.hidden = false;
       currentProfile.hidden = false;
+      $("#users-nav-link").hidden = !canManageUsers();
       $$("[data-open-request]").forEach((button) => { button.hidden = appProfile.role !== "supervisor"; });
       $("#import-file").disabled = !["admin", "support"].includes(appProfile.role);
       $("#customer-import-mode").disabled = !["admin", "support"].includes(appProfile.role);
@@ -183,15 +204,17 @@
       $("#sidebar-profile-name").textContent = "Operação";
       $("#sidebar-profile-mode").textContent = "Painel local";
       $("#import-notice-title").textContent = "Importação local";
-      $("#import-notice-text").textContent = "Neste modo, a planilha é lida e salva somente neste navegador. Para compartilhar os dados com a equipe, entre no painel conectado ao Supabase.";
+      $("#import-notice-text").textContent = "Neste modo, a planilha é lida e salva somente neste navegador. Para compartilhar os dados com a equipe, entre no painel conectado ao servidor.";
       $("#storage-footer-note").textContent = "Modo local · Dados neste navegador";
       currentProfile.hidden = true;
-      action.hidden = !isCloudConfigured();
+      $("#users-nav-link").hidden = true;
+      action.hidden = false;
       action.textContent = "Entrar";
       $$("[data-open-request]").forEach((button) => { button.hidden = false; });
       $("#import-file").disabled = false;
       $("#customer-import-mode").disabled = false;
     }
+    if (!canManageUsers() && $("#view-usuarios").classList.contains("active")) navigate("inicio");
   }
 
   function customerFromCloud(row, isPrivate = false) {
@@ -212,17 +235,19 @@
   async function loadCloudData() {
     if (!cloudClient || !cloudUser || !appProfile) return;
     const activeUserId = cloudUser.id;
-    const requestRows = await fetchAllRows(() => cloudClient.from("requests").select("*").order("requested_at", { ascending: true }).order("id", { ascending: true }));
-    if (cloudUser?.id !== activeUserId) return;
-    const historyRows = await fetchAllRows(() => cloudClient.from("request_status_history").select("*").order("changed_at", { ascending: true }).order("id", { ascending: true }));
+    const [requestData, historyData, customerData] = await Promise.all([
+      loadCloudCollection("requests", activeUserId),
+      loadCloudCollection("history", activeUserId),
+      loadCloudCollection("customers", activeUserId)
+    ]);
     if (cloudUser?.id !== activeUserId) return;
     const historyByRequest = new Map();
-    historyRows.forEach((row) => {
+    historyData.rows.forEach((row) => {
       const history = historyByRequest.get(row.request_id) || [];
       history.push({ fromStatus: row.from_status, toStatus: row.to_status, actor: row.actor_name, reason: row.reason, at: row.changed_at });
       historyByRequest.set(row.request_id, history);
     });
-    state.requests = requestRows.map((row) => ({
+    state.requests = requestData.rows.map((row) => ({
       id: row.id,
       protocol: row.protocol,
       requestedAt: row.requested_at,
@@ -244,24 +269,23 @@
       note: row.note || "",
       history: historyByRequest.get(row.id) || []
     }));
-    const source = ["admin", "support"].includes(appProfile.role) ? "customers" : "customer_directory";
-    const customerRows = await fetchAllRows(() => cloudClient.from(source).select("*").order("name", { ascending: true }).order("code", { ascending: true }));
-    if (cloudUser?.id !== activeUserId) return;
-    const importedDates = customerRows.map((row) => row.updated_at).filter(Boolean).sort();
-    state.importedAt = importedDates[importedDates.length - 1] || null;
-    state.customers = customerRows.map((row) => customerFromCloud(row, source === "customers"));
+    state.importedAt = customerData.importedAt || null;
+    state.customers = customerData.rows.map((row) => customerFromCloud(row, ["admin", "support"].includes(appProfile.role)));
     refresh();
   }
 
-  async function fetchAllRows(buildQuery) {
-    const pageSize = 1000;
+  async function loadCloudCollection(collection, activeUserId) {
     const rows = [];
-    for (let offset = 0; ; offset += pageSize) {
-      const { data, error } = await buildQuery().range(offset, offset + pageSize - 1);
-      if (error) throw error;
-      rows.push(...data);
-      if (data.length < pageSize) return rows;
-    }
+    let offset = 0;
+    let importedAt = null;
+    do {
+      const page = await apiRequest("load-data", { collection, offset });
+      if (cloudUser?.id !== activeUserId) return { rows: [], importedAt: null };
+      rows.push(...page.rows);
+      if (collection === "customers" && offset === 0) importedAt = page.importedAt;
+      offset = page.nextOffset;
+    } while (offset !== null);
+    return { rows, importedAt };
   }
 
   function scheduleCloudRefresh() {
@@ -310,65 +334,61 @@
     cloudRefreshTimer = null;
     cloudPollingTimer = null;
     cloudRefreshQueued = false;
-    cloudRealtimeConnected = false;
     cloudSyncError = false;
-    if (cloudRealtimeChannel && cloudClient) {
-      const channel = cloudRealtimeChannel;
-      cloudRealtimeChannel = null;
-      cloudClient.removeChannel(channel).catch((error) => console.error("Não foi possível encerrar o canal de sincronização.", error));
-    } else {
-      cloudRealtimeChannel = null;
-    }
+    cloudSyncStarted = false;
   }
 
   function startCloudSynchronization() {
-    if (!cloudClient || !cloudUser || !appProfile || cloudRealtimeChannel) return;
-    const activeUserId = cloudUser.id;
-    const handleChange = () => scheduleCloudRefresh();
-    try {
-      cloudRealtimeChannel = cloudClient
-        .channel(`adquirencia-sync-${activeUserId}`)
-        .on("postgres_changes", { event: "*", schema: "public", table: "requests" }, handleChange)
-        .on("postgres_changes", { event: "*", schema: "public", table: "request_status_history" }, handleChange)
-        .on("postgres_changes", { event: "*", schema: "public", table: "customer_directory_sync" }, handleChange)
-        .subscribe((status, error) => {
-          if (cloudUser?.id !== activeUserId) return;
-          if (status === "SUBSCRIBED") {
-            cloudRealtimeConnected = true;
-            updateAccessUi();
-            scheduleCloudRefresh();
-          } else if (["CHANNEL_ERROR", "TIMED_OUT", "CLOSED"].includes(status)) {
-            cloudRealtimeConnected = false;
-            updateAccessUi();
-            if (error) console.error("Canal de atualização em tempo real indisponível; a sincronização periódica continuará.", error);
-          }
-        });
-    } catch (error) {
-      cloudRealtimeChannel = null;
-      cloudRealtimeConnected = false;
-      console.error("Não foi possível iniciar as atualizações em tempo real; a sincronização periódica continuará.", error);
-      updateAccessUi();
-    }
+    if (!cloudClient || !cloudUser || !appProfile || cloudSyncStarted) return;
+    cloudSyncStarted = true;
+    updateAccessUi();
+    scheduleCloudRefresh();
     cloudPollingTimer = setInterval(() => {
-      if (document.visibilityState === "visible") void refreshCloudData();
+      if (document.visibilityState === "visible") {
+        void refreshCloudData();
+        void verifyCloudProfile();
+        if (appProfile?.role === "admin" && $("#view-usuarios").classList.contains("active")) scheduleAdminUsersRefresh();
+      }
     }, 60_000);
   }
 
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") void refreshCloudData();
+    if (document.visibilityState === "visible") {
+      void refreshCloudData();
+      void verifyCloudProfile();
+    }
   });
 
-  async function fetchProfile(user) {
-    const result = await cloudClient.from("profiles").select("id, full_name, role, active").eq("id", user.id).single();
-    if (result.error) throw result.error;
-    if (!result.data.active) throw new Error("Seu acesso está desativado. Fale com a administração.");
-    if (!["supervisor", "support", "manager", "admin"].includes(result.data.role)) throw new Error("Seu perfil não tem uma função reconhecida.");
-    return result.data;
+  async function verifyCloudProfile() {
+    if (!cloudClient || !cloudUser || !appProfile || cloudProfileCheckInProgress) return;
+    cloudProfileCheckInProgress = true;
+    try {
+      const result = await apiRequest("session");
+      if (!result.profile?.active) {
+        await connectCloudSession(null);
+        showToast("Seu acesso ao painel foi desativado pela administração.", true);
+        return;
+      }
+      if (result.profile.role !== appProfile.role || result.profile.full_name !== appProfile.full_name || result.profile.must_change_password !== appProfile.must_change_password) {
+        appProfile = result.profile;
+        cloudUser.must_change_password = result.profile.must_change_password;
+        updateAccessUi();
+        scheduleCloudRefresh();
+        if (result.profile.must_change_password && !$("#first-login-password-dialog").open) $("#first-login-password-dialog").showModal();
+        if (result.profile.role === "admin") scheduleAdminUsersRefresh();
+      }
+    } catch (error) {
+      console.error("Falha ao verificar o perfil da sessão atual.", error);
+    } finally {
+      cloudProfileCheckInProgress = false;
+    }
   }
 
   async function connectCloudSession(session) {
     if (!session) {
       stopCloudSynchronization();
+      if ($("#first-login-password-dialog").open) $("#first-login-password-dialog").close();
+      if ($("#user-dialog").open) $("#user-dialog").close();
       cloudUser = null;
       appProfile = null;
       state = loadState();
@@ -376,30 +396,55 @@
       updateAccessUi();
       return;
     }
-    if (cloudUser?.id === session.user.id && appProfile) {
+    const user = session.user || {
+      id: session.profile.id,
+      email: session.profile.email,
+      must_change_password: session.profile.must_change_password
+    };
+    const profile = session.profile;
+    if (cloudUser?.id === user.id && appProfile) {
+      appProfile = profile;
+      cloudUser = user;
+      updateAccessUi();
+      if (user.must_change_password === true) {
+        if (!$("#first-login-password-dialog").open) $("#first-login-password-dialog").showModal();
+        return;
+      }
       startCloudSynchronization();
       return;
     }
     stopCloudSynchronization();
-    cloudUser = session.user;
-    appProfile = null;
+    cloudUser = user;
+    appProfile = profile;
     state = loadState();
     refresh();
     try {
-      appProfile = await fetchProfile(session.user);
-      if (cloudUser?.id !== session.user.id) return;
+      if (cloudUser?.id !== user.id) return;
+      if (user.must_change_password === true) {
+        state = initialState();
+        refresh();
+        updateAccessUi();
+        $("#auth-dialog").close();
+        $("#first-login-password-dialog").showModal();
+        return;
+      }
       await loadCloudData();
-      if (cloudUser?.id !== session.user.id) return;
+      if (cloudUser?.id !== user.id) return;
       updateAccessUi();
       startCloudSynchronization();
+      if ($("#first-login-password-dialog").open) $("#first-login-password-dialog").close();
       $("#auth-dialog").close();
       showToast(`Conectado como ${appProfile.full_name}.`);
     } catch (error) {
-      if (cloudUser?.id !== session.user.id) return;
+      if (cloudUser?.id !== user.id) return;
       console.error("Falha ao carregar o perfil ou os dados compartilhados.", error);
       $("#auth-error").textContent = error.message || "Não foi possível carregar o perfil. Confira o cadastro e as permissões no banco.";
       if (!$("#auth-dialog").open) $("#auth-dialog").showModal();
-      await cloudClient.auth.signOut();
+      try {
+        await apiRequest("logout");
+      } catch (logoutError) {
+        console.error("Não foi possível encerrar a sessão após falha ao carregar o painel.", logoutError);
+      }
       stopCloudSynchronization();
       cloudUser = null;
       appProfile = null;
@@ -410,60 +455,51 @@
   }
 
   async function initializeCloud() {
-    if (!isCloudConfigured()) {
-      updateAccessUi();
-      return;
-    }
-    if (!window.supabase?.createClient) {
-      $("#auth-error").textContent = "O serviço de autenticação não carregou. Verifique a conexão e a configuração do Supabase.";
-      $("#auth-dialog").showModal();
-      updateAccessUi();
-      return;
-    }
-    cloudClient = window.supabase.createClient(cloudConfig.url, cloudConfig.anonKey);
+    cloudClient = {};
     $("#auth-description").textContent = "Entre para sincronizar solicitações, cadastro e indicadores com sua equipe.";
     $("#auth-action").hidden = false;
-    const { data, error } = await cloudClient.auth.getSession();
-    if (error) {
-      console.error("Não foi possível recuperar a sessão.", error);
-      $("#auth-error").textContent = "Não foi possível verificar a sessão. Tente entrar novamente.";
+    try {
+      const result = await apiRequest("session");
+      if (result.profile) {
+        await connectCloudSession({
+          user: {
+            id: result.profile.id,
+            email: result.profile.email,
+            must_change_password: result.profile.must_change_password
+          },
+          profile: result.profile
+        });
+      } else {
+        updateAccessUi();
+        $("#auth-dialog").showModal();
+      }
+    } catch (error) {
+      console.error("Não foi possível conectar à API do painel.", error);
+      $("#auth-error").textContent = "O acesso compartilhado não está disponível. Confirme se o site está publicado no Netlify e tente novamente.";
+      updateAccessUi();
     }
-    if (data?.session) await connectCloudSession(data.session);
-    else $("#auth-dialog").showModal();
-    cloudClient.auth.onAuthStateChange((event, session) => {
-      setTimeout(() => {
-        if (session) void connectCloudSession(session);
-        else if (event === "SIGNED_OUT") void connectCloudSession(null);
-      }, 0);
-    });
-    updateAccessUi();
   }
 
   async function insertCloudRequest(request) {
-    const result = await cloudClient.from("requests").insert({
-      customer_code: request.code,
-      customer_name: request.customer,
-      city: request.city || "",
-      district: request.district || "",
+    const result = await apiRequest("create-request", {
+      code: request.code,
+      customer: request.customer,
       acquirer: request.acquirer,
       quantity: request.quantity,
-      seller_name: request.seller,
-      supervisor_id: cloudUser.id,
-      supervisor_name: appProfile.full_name,
+      seller: request.seller,
       note: request.note
-    }).select("id, protocol").single();
-    if (result.error) throw result.error;
-    request.id = result.data.id;
-    request.protocol = result.data.protocol;
+    });
+    request.id = result.request.id;
+    request.protocol = result.request.protocol;
+    request.requestedAt = result.request.requested_at;
   }
 
   async function changeCloudRequestStatus(request, status, reason = "") {
-    const result = await cloudClient.from("requests").update({ status, reject_reason: reason || null }).eq("id", request.id).select("id, accepted_at, processing_at, ready_at, rejected_at").single();
-    if (result.error) throw result.error;
-    request.acceptedAt = result.data.accepted_at;
-    request.processingAt = result.data.processing_at;
-    request.readyAt = result.data.ready_at;
-    request.rejectedAt = result.data.rejected_at;
+    const result = await apiRequest("change-request-status", { id: request.id, status, reason });
+    request.acceptedAt = result.request.accepted_at;
+    request.processingAt = result.request.processing_at;
+    request.readyAt = result.request.ready_at;
+    request.rejectedAt = result.request.rejected_at;
   }
 
   async function saveCloudCustomers(customers, replaceBase) {
@@ -476,14 +512,24 @@
       city: String(customer.Cidade || "").trim(),
       district: String(customer.Bairro || "").trim(),
       acquirer: String(customer.Adquirente || "").trim(),
-      next_visit: String(customer["Próx. Visita"] || "").trim() || null,
-      data: customer,
-      updated_by: cloudUser.id
+      next_visit: String(customer["Próx. Visita"] || "").trim(),
+      data: customer
     }));
-    const result = replaceBase
-      ? await cloudClient.rpc("replace_customer_base", { customer_rows: rows })
-      : await cloudClient.from("customers").upsert(rows, { onConflict: "code" });
-    if (result.error) throw result.error;
+    const start = await apiRequest("import-start", { mode: replaceBase ? "replace" : "merge" });
+    try {
+      const batchSize = 75;
+      for (let offset = 0; offset < rows.length; offset += batchSize) {
+        await apiRequest("import-batch", { importId: start.importId, rows: rows.slice(offset, offset + batchSize) });
+      }
+      await apiRequest("import-complete", { importId: start.importId });
+    } catch (error) {
+      try {
+        await apiRequest("import-abort", { importId: start.importId });
+      } catch (abortError) {
+        console.error("Não foi possível descartar os dados temporários da importação.", abortError);
+      }
+      throw error;
+    }
   }
 
   function showToast(message, isError = false) {
@@ -925,12 +971,203 @@
 
   function navigate(view) {
     if (!viewNames[view]) return;
+    if (view === "usuarios" && !canManageUsers()) {
+      showToast("A página de usuários está disponível somente para administradores.", true);
+      return;
+    }
     $$(".view").forEach((item) => item.classList.toggle("active", item.id === `view-${view}`));
     $$(".nav-link").forEach((item) => item.classList.toggle("active", item.dataset.view === view));
     $("#breadcrumb-current").textContent = viewNames[view];
     $("#sidebar").classList.remove("open");
     $("#mobile-scrim").classList.remove("show");
     window.scrollTo({ top: 0, behavior: "smooth" });
+    if (view === "usuarios") void loadAdminUsers();
+  }
+
+  async function invokeAdminFunction(payload) {
+    if (!cloudClient || !cloudUser) throw new Error("Entre no painel para continuar.");
+    const { action, ...details } = payload;
+    const data = await apiRequest("admin-users", { userAction: action, ...details });
+    if (!data || typeof data !== "object") throw new Error("A função administrativa retornou uma resposta inválida.");
+    if (typeof data.error === "string") throw new Error(data.error);
+    return data;
+  }
+
+  function callAdminFunction(payload) {
+    if (!canManageUsers()) throw new Error("Apenas administradores ativos podem gerenciar contas.");
+    return invokeAdminFunction(payload);
+  }
+
+  function scheduleAdminUsersRefresh() {
+    clearTimeout(userRefreshTimer);
+    userRefreshTimer = setTimeout(() => {
+      if ($("#view-usuarios").classList.contains("active")) void loadAdminUsers();
+    }, 350);
+  }
+
+  function renderAdminUsers() {
+    const term = normalize($("#users-search").value);
+    const role = $("#users-role-filter").value;
+    const status = $("#users-status-filter").value;
+    const filtered = adminUsers.filter((user) => {
+      const matchesTerm = !term || normalize(`${user.fullName} ${user.email}`).includes(term);
+      const matchesRole = !role || user.role === role;
+      const matchesStatus = !status || (status === "active" ? user.active : !user.active);
+      return matchesTerm && matchesRole && matchesStatus;
+    });
+    $("#users-total").textContent = formatNumber(adminUsers.length);
+    $("#users-active").textContent = formatNumber(adminUsers.filter((user) => user.active).length);
+    $("#users-admins").textContent = formatNumber(adminUsers.filter((user) => user.active && user.role === "admin").length);
+    $("#users-table-note").textContent = `${formatNumber(filtered.length)} de ${formatNumber(adminUsers.length)} usuários`;
+    $("#users-table").innerHTML = filtered.length ? filtered.map((user) => {
+      const isCurrentUser = user.id === cloudUser?.id;
+      const createdAt = user.createdAt && Number.isFinite(new Date(user.createdAt).getTime()) ? formatDate(user.createdAt) : "—";
+      const lastSignIn = user.lastSignInAt && Number.isFinite(new Date(user.lastSignInAt).getTime()) ? formatDateTime(user.lastSignInAt) : "Nunca";
+      return `<tr><td><div class="user-identity"><span class="user-avatar">${escapeHtml(String(user.fullName || user.email || "?").trim().charAt(0).toLocaleUpperCase("pt-BR"))}</span><div><strong>${escapeHtml(user.fullName || "Sem nome")}${isCurrentUser ? ' <span class="user-you-label">você</span>' : ""}</strong><small>${escapeHtml(user.email || "E-mail não informado")}</small></div></div></td><td><span class="user-role-tag role-${escapeHtml(user.role)}">${escapeHtml(roleNames[user.role] || user.role)}</span></td><td><span class="user-status-tag ${user.active ? "user-status-active" : "user-status-inactive"}"><i></i>${user.active ? "Ativo" : "Desativado"}</span></td><td>${escapeHtml(createdAt)}</td><td>${escapeHtml(lastSignIn)}</td><td><div class="user-actions"><button class="row-action" data-user-edit="${escapeHtml(user.id)}">Editar</button><button class="row-action user-delete-action" data-user-delete="${escapeHtml(user.id)}" ${isCurrentUser ? 'disabled title="Não é possível excluir sua própria conta."' : ""}>Excluir</button></div></td></tr>`;
+    }).join("") : `<tr><td colspan="6"><div class="empty-state">${adminUsers.length ? "Nenhum usuário corresponde aos filtros." : "Não há usuários cadastrados."}</div></td></tr>`;
+    $("#users-table-footer").textContent = filtered.length ? `Exibindo ${formatNumber(filtered.length)} usuário(s)` : "0 usuários";
+  }
+
+  async function loadAdminUsers() {
+    if (!canManageUsers()) return;
+    if (adminUsersLoading) {
+      adminUsersReloadQueued = true;
+      return;
+    }
+    adminUsersLoading = true;
+    $("#users-error").hidden = true;
+    $("#users-table-note").textContent = "Atualizando lista...";
+    try {
+      const response = await callAdminFunction({ action: "list" });
+      if (!Array.isArray(response.users)) throw new Error("A lista de usuários retornada pelo servidor está inválida.");
+      adminUsers = response.users;
+      renderAdminUsers();
+    } catch (error) {
+      console.error("Não foi possível carregar a lista administrativa de usuários.", error);
+      $("#users-error").textContent = `${error.message || "Não foi possível carregar os usuários."} Verifique se as Netlify Functions foram publicadas e se o banco está configurado.`;
+      $("#users-error").hidden = false;
+      $("#users-table-note").textContent = "A lista não pôde ser carregada.";
+    } finally {
+      adminUsersLoading = false;
+      if (adminUsersReloadQueued) {
+        adminUsersReloadQueued = false;
+        void loadAdminUsers();
+      }
+    }
+  }
+
+  function openUserDialog(user = null) {
+    if (!canManageUsers()) {
+      showToast("Apenas administradores ativos podem gerenciar contas.", true);
+      return;
+    }
+    const editing = Boolean(user);
+    const isCurrentUser = user?.id === cloudUser?.id;
+    $("#user-form").reset();
+    $("#user-form").dataset.userId = user?.id || "";
+    $("#user-form-error").textContent = "";
+    $("#user-dialog-title").textContent = editing ? "Editar usuário" : "Novo usuário";
+    $("#user-dialog-description").textContent = editing ? "Atualize os dados e as permissões desta conta." : "Crie um acesso para a equipe. A senha temporária deverá ser substituída no primeiro acesso.";
+    $("#user-full-name").value = user?.fullName || "";
+    $("#user-email").value = user?.email || "";
+    $("#user-role").value = user?.role || "supervisor";
+    $("#user-active").checked = user ? Boolean(user.active) : true;
+    $("#user-password").value = "";
+    $("#user-password").required = !editing;
+    $("#user-password").disabled = isCurrentUser;
+    $("#user-email").disabled = isCurrentUser;
+    $("#user-role").disabled = isCurrentUser;
+    $("#user-active").disabled = isCurrentUser;
+    $("#user-password-hint").textContent = editing
+      ? "Opcional. Informe uma nova senha temporária para exigir a troca no próximo acesso."
+      : "Mínimo de 12 caracteres. Será solicitada uma nova senha no primeiro acesso.";
+    $("#save-user-button").textContent = editing ? "Salvar alterações" : "Criar usuário";
+    $("#user-dialog").showModal();
+  }
+
+  async function submitUserForm(event) {
+    event.preventDefault();
+    if (!canManageUsers()) return;
+    const userId = $("#user-form").dataset.userId;
+    const user = userId ? adminUsers.find((item) => item.id === userId) : null;
+    const password = $("#user-password").value;
+    if (!user && password.length < 12) {
+      $("#user-form-error").textContent = "A senha temporária deve ter pelo menos 12 caracteres.";
+      return;
+    }
+    const submit = $("#save-user-button");
+    submit.disabled = true;
+    $("#user-form-error").textContent = "";
+    try {
+      const payload = {
+        action: user ? "update" : "create",
+        ...(user ? { id: user.id } : {}),
+        fullName: $("#user-full-name").value.trim(),
+        email: $("#user-email").value.trim(),
+        role: $("#user-role").value,
+        active: $("#user-active").checked,
+        ...(password ? { password } : {})
+      };
+      await callAdminFunction(payload);
+      $("#user-form").reset();
+      $("#user-form").dataset.userId = "";
+      $("#user-dialog").close();
+      showToast(user ? "Usuário atualizado." : "Usuário criado. A senha temporária deverá ser trocada no primeiro acesso.");
+      await loadAdminUsers();
+    } catch (error) {
+      console.error("Não foi possível salvar a conta de usuário.", error);
+      $("#user-form-error").textContent = error.message || "Não foi possível salvar o usuário.";
+    } finally {
+      submit.disabled = false;
+    }
+  }
+
+  async function deleteAdminUser(userId) {
+    const user = adminUsers.find((item) => item.id === userId);
+    if (!user || user.id === cloudUser?.id) return;
+    const confirmed = window.confirm(`Excluir permanentemente a conta de ${user.fullName || user.email}? A exclusão só será permitida se não houver solicitações ou histórico vinculados.`);
+    if (!confirmed) return;
+    try {
+      await callAdminFunction({ action: "delete", id: user.id });
+      showToast("Conta excluída.");
+      await loadAdminUsers();
+    } catch (error) {
+      console.error("Não foi possível excluir a conta de usuário.", error);
+      showToast(error.message || "Não foi possível excluir o usuário.", true);
+    }
+  }
+
+  async function updateTemporaryPassword(event) {
+    event.preventDefault();
+    const password = $("#first-login-password").value;
+    const confirmation = $("#first-login-password-confirm").value;
+    if (password.length < 12) {
+      $("#first-login-password-error").textContent = "A nova senha deve ter pelo menos 12 caracteres.";
+      return;
+    }
+    if (password !== confirmation) {
+      $("#first-login-password-error").textContent = "As senhas informadas não coincidem.";
+      return;
+    }
+    const submit = $("#first-login-password-submit");
+    submit.disabled = true;
+    $("#first-login-password-error").textContent = "";
+    try {
+      const result = await apiRequest("change-password", { password });
+      appProfile = result.profile;
+      cloudUser.must_change_password = false;
+      await loadCloudData();
+      updateAccessUi();
+      startCloudSynchronization();
+      $("#first-login-password-dialog").close();
+      $("#first-login-password-form").reset();
+      showToast("Senha atualizada. Bem-vindo ao painel.");
+    } catch (error) {
+      console.error("Não foi possível concluir a troca da senha temporária.", error);
+      $("#first-login-password-error").textContent = error.message || "Não foi possível atualizar a senha. Tente novamente.";
+    } finally {
+      submit.disabled = false;
+    }
   }
 
   function openDialog() {
@@ -1226,6 +1463,35 @@
   $("#close-import-history").addEventListener("click", () => $("#import-history-dialog").close());
   $("#close-import-history-footer").addEventListener("click", () => $("#import-history-dialog").close());
   $("#request-dialog").addEventListener("click", (event) => { if (event.target === $("#request-dialog")) $("#request-dialog").close(); });
+  $("#create-user-button").addEventListener("click", () => openUserDialog());
+  $("#users-search").addEventListener("input", renderAdminUsers);
+  $("#users-role-filter").addEventListener("change", renderAdminUsers);
+  $("#users-status-filter").addEventListener("change", renderAdminUsers);
+  $("#users-table").addEventListener("click", (event) => {
+    const editButton = event.target.closest("[data-user-edit]");
+    if (editButton) {
+      const user = adminUsers.find((item) => item.id === editButton.dataset.userEdit);
+      if (user) openUserDialog(user);
+      return;
+    }
+    const deleteButton = event.target.closest("[data-user-delete]");
+    if (deleteButton && !deleteButton.disabled) void deleteAdminUser(deleteButton.dataset.userDelete);
+  });
+  $("#user-form").addEventListener("submit", submitUserForm);
+  $("#close-user-dialog").addEventListener("click", () => $("#user-dialog").close());
+  $("#cancel-user-dialog").addEventListener("click", () => $("#user-dialog").close());
+  $("#first-login-password-form").addEventListener("submit", updateTemporaryPassword);
+  $("#first-login-password-dialog").addEventListener("cancel", (event) => event.preventDefault());
+  $("#first-login-signout").addEventListener("click", async () => {
+    try {
+      await apiRequest("logout");
+    } catch (error) {
+      console.error("Falha ao sair durante a troca obrigatória da senha.", error);
+      $("#first-login-password-error").textContent = "Não foi possível encerrar a sessão. Tente novamente.";
+      return;
+    }
+    await connectCloudSession(null);
+  });
   $("#dashboard-month").value = monthKey(today);
   $("#ranking-month").value = monthKey(today);
   $("#dashboard-month").addEventListener("change", renderDashboard);
@@ -1411,21 +1677,29 @@
   $("#auth-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     if (!cloudClient) {
-      $("#auth-error").textContent = "Configure as credenciais do Supabase em supabase-config.js antes de entrar.";
+      $("#auth-error").textContent = "O acesso compartilhado não está disponível. Confirme se o site está publicado no Netlify.";
       return;
     }
     const submit = $("#auth-form button[type=submit]");
     submit.disabled = true;
     $("#auth-error").textContent = "";
     try {
-      const { error } = await cloudClient.auth.signInWithPassword({
+      const result = await apiRequest("login", {
         email: $("#auth-email").value.trim(),
         password: $("#auth-password").value
       });
-      if (error) throw error;
+      if (!result.profile) throw new Error("A API não retornou o perfil autenticado.");
+      await connectCloudSession({
+        user: {
+          id: result.profile.id,
+          email: result.profile.email,
+          must_change_password: result.profile.must_change_password
+        },
+        profile: result.profile
+      });
     } catch (error) {
       console.error("Falha na autenticação.", error);
-      $("#auth-error").textContent = "Não foi possível entrar. Verifique e-mail e senha ou fale com a administração.";
+      $("#auth-error").textContent = error.message || "Não foi possível entrar. Verifique e-mail e senha ou fale com a administração.";
     } finally {
       submit.disabled = false;
     }
@@ -1437,8 +1711,9 @@
   });
   $("#auth-action").addEventListener("click", async () => {
     if (cloudUser) {
-      const { error } = await cloudClient.auth.signOut();
-      if (error) {
+      try {
+        await apiRequest("logout");
+      } catch (error) {
         console.error("Falha ao sair da sessão.", error);
         showToast("Não foi possível encerrar a sessão.", true);
         return;
@@ -1446,7 +1721,7 @@
       await connectCloudSession(null);
       return;
     }
-    if (cloudClient) $("#auth-dialog").showModal();
+    $("#auth-dialog").showModal();
   });
   refresh();
   updateAccessUi();

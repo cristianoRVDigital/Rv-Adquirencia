@@ -9,4 +9,5 @@
 # Local tooling
 node_modules/
 .netlify/
+dist/
 .DS_Store
